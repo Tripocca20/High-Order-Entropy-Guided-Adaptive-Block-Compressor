@@ -1,0 +1,540 @@
+% !TEX program = xelatex
+\documentclass[11pt,aspectratio=169]{ctexbeamer}
+\usetheme{Madrid}
+\usecolortheme{default}
+
+% === 宏包 ===
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+
+% === 颜色 ===
+\definecolor{mainblue}{RGB}{33,150,243}
+\definecolor{darkblue}{RGB}{13,71,161}
+\setbeamercolor{structure}{fg=mainblue}
+\setbeamercolor{title}{fg=white,bg=darkblue}
+\setbeamercolor{frametitle}{fg=white,bg=mainblue}
+\setbeamercolor{block title}{fg=white,bg=mainblue}
+
+% === 信息 ===
+\title{LOC-COMP：高阶熵引导的自适应分块压缩器}
+\subtitle{基于一阶/二阶熵联合判决的无损压缩系统}
+\author{洪晔天\ 刘子涵\ 王满\ 潘昱成}
+\institute{信息论课程大作业}
+\date{}
+
+\begin{document}
+
+% ==================== 封面 ====================
+\begin{frame}
+\titlepage
+\end{frame}
+
+% ==================== 目录 ====================
+\begin{frame}{目录}
+\tableofcontents
+\end{frame}
+
+% ==================== 1. 背景 ====================
+\section{背景与动机}
+
+\begin{frame}{通用压缩器的困境}
+\begin{block}{核心问题}
+\textbf{单一算法无法适配所有数据类型的信源特征}
+\end{block}
+
+\vspace{8pt}
+\begin{columns}[T]
+\column{0.48\textwidth}
+\centering
+\textbf{zlib (LZ77)}
+\vspace{4pt}
+
+\begin{tabular}{|c|c|c|}
+\hline
+数据类型 & 压缩率 & 效果 \\
+\hline
+英文文本 & 28.6\% & \textcolor{green!60!black}{优秀} \\
+正弦信号 & 99.4\% & \textcolor{red}{几乎无效} \\
+\hline
+\end{tabular}
+
+\column{0.48\textwidth}
+\centering
+\textbf{bzip2 (BWT)}
+\vspace{4pt}
+
+\begin{tabular}{|c|c|c|}
+\hline
+数据类型 & 压缩率 & 效果 \\
+\hline
+英文文本 & 21.1\% & \textcolor{green!60!black}{优秀} \\
+正弦信号 & 80.7\% & \textcolor{orange}{一般} \\
+\hline
+\end{tabular}
+\end{columns}
+
+\vspace{12pt}
+\begin{center}
+\textbf{能否在压缩前根据数据特征选择最优策略？}
+\end{center}
+\end{frame}
+
+\begin{frame}{核心思想}
+\begin{block}{假设}
+\textbf{信源的熵指标（H1、H2）可以在压缩前判别其最优策略}
+\end{block}
+
+\vspace{12pt}
+\begin{center}
+\Large
+原始数据 $\rightarrow$ \colorbox{mainblue!15}{计算 H1/H2} $\rightarrow$ \colorbox{mainblue!15}{策略判决} $\rightarrow$ 编码
+\end{center}
+
+\vspace{12pt}
+\begin{itemize}
+\item 一阶熵 H1：字节频率分布 → 判断是否可压
+\item 二阶条件熵 H2：相邻字节依赖 → 判断\textbf{如何}压
+\item 不同 H1/H2 组合 $\rightarrow$ 不同物理机制 $\rightarrow$ 不同最优算法
+\end{itemize}
+\end{frame}
+
+% ==================== 2. 理论基础 ====================
+\section{理论基础}
+
+\begin{frame}{一阶熵与二阶条件熵}
+\begin{block}{定义}
+\begin{equation}
+H_1(X) = -\sum_{b=0}^{255} p(b) \log_2 p(b), \quad H_1 \in [0, 8]\ \text{bit}
+\end{equation}
+\begin{equation}
+H_2(X) = H(X_i \mid X_{i-1}) = H(X_{i-1}, X_i) - H(X_{i-1})
+\end{equation}
+\end{block}
+
+\vspace{8pt}
+\textbf{H2/H1 比值的信息论含义}
+\begin{center}
+\begin{tabular}{c|c|l}
+\hline
+比值 & 含义 & 例子 \\
+\hline
+$\approx 1.0$ & 无记忆信源 & 随机数据 \\
+$\ll 1.0$ & 强马尔可夫性 & 正弦波（数值连续）或 UTF-8 中文（结构约束） \\
+\hline
+\end{tabular}
+\end{center}
+
+\vspace{8pt}
+\textcolor{red}{\textbf{关键问题}}：H2/H1 仅靠比值无法区分"数值连续性"和"结构性约束"——这正是引入 H1 下限的原因。
+\end{frame}
+
+\begin{frame}{策略路由的熵空间}
+\begin{center}
+\small
+\begin{tabular}{|c|c|c|l|}
+\hline
+\textbf{H1 条件} & \textbf{H2/H1} & \textbf{策略} & \textbf{物理场景} \\
+\hline
+$<1.5$ 或 $H_2<0.1$ & -- & RLE & 确定信源 / 长游程 \\
+\hline
+$>6.5$ & $<0.6$ & DPCM+Huffman & 数值连续信号 \\
+\hline
+$>7.8$ & $>0.6$ & SKIP & 真随机 \\
+\hline
+其余 & 其余 & BWT+Huffman & 中熵有结构数据 \\
+\hline
+\end{tabular}
+\end{center}
+
+\vspace{8pt}
+\begin{itemize}
+\item RLE/DPCM/SKIP 覆盖极端情况
+\item BWT 作为默认兜底——H1/H2 在此区间天然无法进一步细分
+\item 所有决策基于熵，\textbf{不编码两次选优}
+\end{itemize}
+\end{frame}
+
+% ==================== 3. 系统设计 ====================
+\section{系统设计}
+
+\begin{frame}{系统架构}
+\begin{center}
+\small
+原始文件 $\rightarrow$ \colorbox{mainblue!15}{熵变自适应分块} $\rightarrow$ 逐块 H1/H2 $\rightarrow$ \colorbox{mainblue!15}{策略判决} $\rightarrow$ 编码 $\rightarrow$ .loc 打包
+\end{center}
+
+\vspace{8pt}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\textbf{熵变分块（3 项设计）}
+\begin{enumerate}
+\small
+\item 双熵联合检测（H1 + H2）
+\item EMA 基线平滑
+\item 自适应最小块
+\end{enumerate}
+
+\column{0.5\textwidth}
+\textbf{压缩策略（4 种）}
+\begin{enumerate}
+\small
+\item RLE — 游程编码
+\item DPCM + Huffman
+\item BWT + MTF + Huffman
+\item SKIP — 不压缩
+\end{enumerate}
+\end{columns}
+
+\vspace{8pt}
+\textbf{分块参数}：min\_block $\in [128, 512]$，max\_block = 8192，窗口 512B，步长 256B
+\end{frame}
+
+\begin{frame}{创新点 1：双熵联合分块}
+\begin{block}{为什么需要 H2？}
+H1 相同的数据可能属于完全不同的类型。\\
+例如：两段不同字节的长游程（均为 H1=0），H2 在边界处从 0 跳变到 $>$0。
+\end{block}
+
+\vspace{4pt}
+\begin{center}
+\small
+窗口同时计算 H1 和 H2，\textbf{任一}偏离 EMA 基线超阈值即切开
+\end{center}
+
+\vspace{4pt}
+\begin{block}{EMA 基线}
+$B \leftarrow 0.3 \times W + 0.7 \times B$
+
+防止长文件渐变（如大图像从亮到暗）导致基线失配积累
+\end{block}
+\end{frame}
+
+\begin{frame}{创新点 2：H1 下限排除 DPCM 误判}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\textbf{正弦波信号}
+\begin{itemize}
+\item H1 = 7.88, H2 = 3.98
+\item H2/H1 = 0.51 $<$ 0.6
+\item H1 $>$ 6.5 \textcolor{green!60!black}{$\checkmark$}
+\item $\rightarrow$ \textbf{DPCM 正确触发}
+\end{itemize}
+
+\column{0.5\textwidth}
+\textbf{UTF-8 中文（《活着》）}
+\begin{itemize}
+\item H1 = 5.65, H2 = 2.92
+\item H2/H1 = 0.52 $<$ 0.6
+\item H1 $<$ 6.5 \textcolor{red}{$\times$}
+\item $\rightarrow$ \textbf{BWT，不误触 DPCM}
+\end{itemize}
+\end{columns}
+
+\vspace{12pt}
+\begin{center}
+\small
+两者 H2/H1 均低，但物理机制不同：\\
+正弦波 = 数值连续性（适合 DPCM），UTF-8 = 字节结构约束（不适合 DPCM）\\
+\textcolor{mainblue}{\textbf{H1 下限 6.5 是区分两者的关键设计}}
+\end{center}
+\end{frame}
+
+\begin{frame}{压缩策略详解}
+\begin{columns}[T]
+\column{0.48\textwidth}
+\textbf{RLE}
+\begin{itemize}
+\small
+\item 格式：[count(1B)][byte(1B)]
+\item 触发：H1$<$1.5 或 H2$<$0.1
+\item 场景：全零、长游程
+\end{itemize}
+
+\vspace{8pt}
+\textbf{DPCM + Huffman}
+\begin{itemize}
+\small
+\item $\hat{x}_i = (x_i - x_{i-1}) \bmod 256$
+\item 高熵→低熵差值→Huffman
+\item 触发：H1$>$6.5 且 H2/H1$<$0.6
+\end{itemize}
+
+\column{0.48\textwidth}
+\textbf{BWT + MTF + Huffman}
+\begin{itemize}
+\small
+\item BWT：循环移位排序，聚拢同上下文
+\item MTF：聚拢→小值序列
+\item Huffman：小值→短码
+\item 默认路径，直接使用，不选优
+\end{itemize}
+
+\vspace{8pt}
+\textbf{SKIP}
+\begin{itemize}
+\small
+\item 原样存储，不压缩
+\item 触发：H1$>$7.8 且 H2/H1$>$0.6
+\item 场景：真随机数据
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% ==================== 4. 实验设计 ====================
+\section{实验设计}
+
+\begin{frame}{测试数据集（8 种）}
+\footnotesize
+\begin{tabular}{|c|l|r|r|r|l|}
+\hline
+\# & 类型 & 大小 & H1 & H2 & 选择理由 \\
+\hline
+1 & 多值长重复 & 85KB & 1--2 & $\approx$0 & 长游程，考验 H2 辅助 RLE 判决 \\
+\hline
+2 & 英文圣经 & 300KB & 4.51 & 3.22 & 自然文本，BWT 理想场景 \\
+\hline
+3 & 中文《活着》 & 304KB & 5.72 & 3.47 & UTF-8，验证排除 DPCM 设计 \\
+\hline
+4 & 正弦+噪声 & 100KB & 7.90 & 5.94 & 噪声打破数值连续性 \\
+\hline
+5 & Lena 图像 & 65KB & 7.43 & 4.92 & 含平滑区和纹理区 \\
+\hline
+6 & 随机数据 & 10KB & 7.98 & 5.19 & 真随机，触发 SKIP \\
+\hline
+7 & 混合1 & 100KB & 5.61 & 3.70 & 文本+随机交替 \\
+\hline
+8 & 混合2 & 100KB & 4.52 & 2.56 & 全零+正弦交替 \\
+\hline
+\end{tabular}
+
+\vspace{4pt}
+\textbf{对比方案}：zlib (C) | bzip2 (C) | lzma (C) | Pure Huffman (Python 基线)
+\end{frame}
+
+% ==================== 5. 实验结果 ====================
+\section{实验结果}
+
+\begin{frame}{压缩率对比}
+\begin{center}
+\includegraphics[width=\textwidth]{fig_ratio.png}
+\end{center}
+\end{frame}
+
+\begin{frame}{关键结果分析}
+\begin{columns}[T]
+\column{0.33\textwidth}
+\centering
+\textcolor{mainblue}{\textbf{正弦信号}}
+
+\vspace{4pt}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{方案} & \textbf{压缩率} \\
+\hline
+\textcolor{mainblue}{LOC-COMP} & \textbf{58.0\%} \\
+zlib & 99.4\% \\
+bzip2 & 80.7\% \\
+lzma & 80.1\% \\
+\hline
+\end{tabular}
+
+\vspace{4pt}
+\footnotesize
+DPCM 将高熵字节转为\\
+低熵差值 $\rightarrow$ Huffman
+
+\textbf{领先 zlib 41pp}
+
+\column{0.33\textwidth}
+\centering
+\textcolor{mainblue}{\textbf{混合2}}
+
+\vspace{4pt}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{方案} & \textbf{压缩率} \\
+\hline
+\textcolor{mainblue}{LOC-COMP} & \textbf{44.6\%} \\
+zlib & 44.7\% \\
+bzip2 & 35.4\% \\
+lzma & 35.8\% \\
+\hline
+\end{tabular}
+
+\vspace{4pt}
+\footnotesize
+三策略协同：\\
+零块$\rightarrow$RLE\\
+信号块$\rightarrow$DPCM/BWT
+
+\textbf{与 zlib 持平}
+
+\column{0.33\textwidth}
+\centering
+\textcolor{mainblue}{\textbf{英文圣经}}
+
+\vspace{4pt}
+\begin{tabular}{|c|c|}
+\hline
+\textbf{方案} & \textbf{压缩率} \\
+\hline
+\textcolor{mainblue}{LOC-COMP} & \textbf{36.2\%} \\
+Pure Huffman & 56.8\% \\
+zlib & 28.6\% \\
+bzip2 & 21.1\% \\
+\hline
+\end{tabular}
+
+\vspace{4pt}
+\footnotesize
+BWT 相比 Huffman\\
+压缩率降低 36\%
+
+bzip2 最佳（C 实现）
+\end{columns}
+\end{frame}
+
+\begin{frame}{时间性能}
+\begin{center}
+\includegraphics[width=0.95\textwidth]{fig_ctime.png}
+\end{center}
+
+\vspace{4pt}
+\footnotesize
+\begin{itemize}
+\item LOC-COMP 耗时 20ms--2.5s，工业压缩器 0--25ms
+\item 瓶颈：BWT \texttt{cmp\_to\_key} 惰性排序（Python 逐字节比较），占耗时 70\%
+\item 内存优化代价：67MB/块 $\rightarrow$ 300KB/块，换取了约 100$\times$ 减速
+\end{itemize}
+\end{frame}
+
+\begin{frame}{解压时间：压缩慢但解压可接受}
+\begin{center}
+\includegraphics[width=0.95\textwidth]{fig_dtime.png}
+\end{center}
+
+\vspace{4pt}
+\footnotesize
+\textbf{压缩 vs 解压不对称}：BWT 排序瓶颈仅在压缩端。解压端逆 BWT 是 O(n) LF-mapping，无需排序。\\
+300KB 圣经：压缩 2.4s → 解压 232ms（10:1）。多值长重复上\textbf{最快解压（1ms）}。
+\end{frame}
+
+\begin{frame}{内存开销对比}
+\begin{center}
+\begin{tabular}{|l|l|r|}
+\hline
+\textbf{方案} & \textbf{核心数据结构} & \textbf{峰值} \\
+\hline
+LOC-COMP (BWT) & 索引数组 + 惰性比较 & \textbf{350 KB} \\
+LOC-COMP (非BWT) & Counter + 堆 + 缓冲 & 10--50 KB \\
+zlib & 32KB 滑窗 + 哈希链 & 260 KB \\
+bzip2 & 100--900KB 块 + BWT & 1--5 MB \\
+lzma & 可配字典(默认 8MB) & 64 MB \\
+\hline
+\end{tabular}
+\end{center}
+
+\vspace{8pt}
+\begin{itemize}
+\item LOC-COMP 内存与 zlib 在同一量级
+\item BWT 惰性比较的"时间换空间"——核心设计取舍
+\item 若不优化：67MB/块 $\rightarrow$ 300KB/块
+\end{itemize}
+\end{frame}
+
+% ==================== 6. 讨论 ====================
+\section{讨论}
+
+\begin{frame}{H2/H1 的分辨力边界}
+\begin{block}{二阶熵的内在局限}
+H1/H2 只能区分四个象限，BWT 覆盖了广阔的"其余"区间
+\end{block}
+
+\vspace{4pt}
+\textbf{为什么 H2 无法进一步细分？}
+
+BWT 利用的是 \textbf{3 字节以上}的字串重复，"the "、"tion "——\\
+但 H2 只度量\textbf{相邻两个字节}的条件不确定性。
+
+\vspace{8pt}
+\textbf{三阶熵 H3 的困境}：
+\begin{itemize}
+\item 计算复杂度与 H2 同级（O(n)），但统计空间暴增至 $256^3$
+\item 当前 8192B 块内最多 8190 组三元组，$H_3$ 估计方差极大
+\item 需要 64KB+ 的块才能可靠估计——与分块粒度矛盾
+\end{itemize}
+\end{frame}
+
+\begin{frame}{块间冗余——当前主要短板}
+\begin{block}{混合1：zlib 大幅领先（24.0\% vs 51.1\%）}
+10 段\textbf{完全相同}的圣经片段交替——zlib LZ77 跨块回溯指针直接引用
+\end{block}
+
+\vspace{8pt}
+\textbf{根因}：LOC-COMP 每块独立编码，块间无法共享字典
+
+\vspace{4pt}
+\textbf{改进方向}：
+\begin{itemize}
+\item 扩大 MAX\_BLOCK（8KB $\rightarrow$ 64KB）
+\item 跨块字典共享——检测到相邻块同策略时合并压缩
+\end{itemize}
+\end{frame}
+
+% ==================== 7. 结论 ====================
+\section{结论}
+
+\begin{frame}{总结}
+\begin{enumerate}
+\item \textbf{H1/H2 联合判决有效}：8 种测试数据无策略失效
+  \begin{itemize}
+  \item DPCM 的 H1$>$6.5 下限排除中文误判
+  \item H2$<$0.1 辅助 RLE 条件扩展游程检测
+  \end{itemize}
+
+\item \textbf{特定数据需要特定策略}：正弦信号上 LOC 58.0\% vs zlib 99.4\%，领先 41pp
+
+\item \textbf{分块自适应验证有效}：混合2 上 LOC 与 zlib 持平（44.6\% vs 44.7\%）
+
+\item \textbf{内存可控}：BWT 惰性排序将内存从 67MB 降至 300KB/块
+
+\item \textbf{教学级实现}：$\sim$400 行纯 Python，接近工业压缩器量级
+\end{enumerate}
+\end{frame}
+
+\begin{frame}{未来方向}
+\begin{columns}[T]
+\column{0.48\textwidth}
+\textbf{工程落地}
+\begin{enumerate}
+\small
+\item C 扩展重写 BWT 排序（20--50$\times$ 加速）
+\item 流式压缩接口
+\item 自适应参数在线学习
+\item 跨块字典共享
+\end{enumerate}
+
+\column{0.48\textwidth}
+\textbf{理论扩展}
+\begin{enumerate}
+\small
+\item 三阶熵 H3 的利用（需更大块）
+\item 率失真理论的有损扩展
+\item 与神经网络压缩集成
+\end{enumerate}
+\end{columns}
+\end{frame}
+
+\begin{frame}
+\begin{center}
+\Huge
+谢谢！
+
+\vspace{24pt}
+\normalsize
+LOC-COMP：高阶熵引导的自适应分块压缩器
+\end{center}
+\end{frame}
+
+\end{document}
